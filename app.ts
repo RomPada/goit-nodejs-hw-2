@@ -1,0 +1,30 @@
+import 'dotenv/config';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import swaggerUi from 'swagger-ui-express';
+import prisma from './prisma/client.ts';
+import { generateOpenApiDocument } from './src/openapi.ts';
+import authRoutes from './src/routes/auth.routes.ts';
+import announcementsRoutes from './src/routes/announcements.routes.ts';
+
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'replace_with_a_random_secret') throw new Error('Set JWT_SECRET in .env before starting');
+const app = express();
+app.use(express.json());
+app.use('/auth', authRoutes);
+app.use('/announcements', announcementsRoutes);
+const document = generateOpenApiDocument();
+app.get('/openapi.json', (_req, res) => res.json(document));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(document));
+app.get('/', (_req, res) => res.json({ name: 'Announcements API', docs: '/api-docs' }));
+app.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
+app.use((err: { status?: number; code?: string; type?: string; message?: string }, _req: Request, res: Response, _next: NextFunction) => {
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Validation failed', details: [{ path: 'body', message: 'Invalid JSON' }] });
+  if (err.code === 'P2002') return res.status(409).json({ error: 'Username or email already taken' });
+  if (err.code === 'P2025') return res.status(404).json({ error: 'Resource not found' });
+  if (err.status && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
+  console.error(err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+const port = Number(process.env.PORT ?? 3000);
+await prisma.$connect();
+app.listen(port, () => console.log(`API documentation: http://localhost:${port}/api-docs`));
